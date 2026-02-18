@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>BioNexus | 3D Core</title>
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <style>
+        :root { --bg: #000; --accent: #10b981; --panel: rgba(10, 10, 10, 0.85); }
+        body { margin: 0; background: var(--bg); color: #fff; font-family: 'Courier New', monospace; overflow: hidden; }
+        
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; display: grid; grid-template-columns: 320px 1fr; }
+        .sidebar { background: var(--panel); pointer-events: auto; padding: 25px; border-right: 1px solid #333; backdrop-filter: blur(10px); display: flex; flex-direction: column; gap: 15px; }
+        
+        #canvas-container { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: -1; background: #000; }
+
+        h1 { margin: 0; font-size: 22px; letter-spacing: 2px; color: #fff; text-shadow: 0 0 10px rgba(255,255,255,0.5); }
+        .subtitle { font-size: 11px; color: var(--accent); margin-bottom: 10px; letter-spacing: 1px; }
+
+        /* Buttons */
+        .btn { background: rgba(255, 255, 255, 0.05); border: 1px solid #444; color: #ddd; padding: 12px; cursor: pointer; font-family: inherit; font-weight: bold; transition: 0.2s; text-align: left; display: flex; justify-content: space-between; align-items: center; }
+        .btn:hover { background: var(--accent); color: #000; border-color: var(--accent); }
+
+        /* Pause Button Specifics */
+        .btn-stop { border-color: #ef4444; color: #ef4444; }
+        .btn-stop:hover { background: #ef4444; color: #fff; }
+
+        /* Sliders */
+        .slider-box { border: 1px solid #333; padding: 15px; border-radius: 4px; background: rgba(0,0,0,0.5); }
+        .label { font-size: 10px; color: #94a3b8; display: flex; justify-content: space-between; margin-bottom: 8px; }
+        input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+
+        /* Logs */
+        #logs { font-size: 10px; color: #64748b; flex-grow: 1; overflow-y: auto; font-family: monospace; border-top: 1px solid #333; padding-top: 10px; }
+        
+        #qr-container { position: fixed; bottom: 20px; right: 20px; background: white; padding: 5px; pointer-events: auto; border-radius: 4px; }
+        
+        /* Alerts */
+        #alert-overlay { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); border: 2px solid var(--accent); padding: 30px; background: rgba(0,0,0,0.95); display: none; text-align: center; z-index: 100; pointer-events: auto; }
+    </style>
+</head>
+<body>
+
+<div id="canvas-container"></div>
+
+<div id="ui-layer">
+    <div class="sidebar">
+        <div>
+            <h1>BIONEXUS 3D</h1>
+            <div class="subtitle">DISTRIBUTED SIMULATION CORE</div>
+            <div class="label">ACTIVE NODES: <span id="node-count" style="color:#fff; font-size:14px;">0</span></div>
+        </div>
+
+        <div class="label">SELECT MODULE</div>
+        <button class="btn" onclick="setMode('galaxy')">
+            <span>N-BODY GALAXY</span> <small>PHYSICS</small>
+        </button>
+        <button class="btn" onclick="setMode('protein')">
+            <span>PROTEIN FOLD</span> <small>BIO-CHEM</small>
+        </button>
+        <button class="btn" onclick="setMode('dna')">
+            <span>DNA SEQUENCER</span> <small>GENETICS</small>
+        </button>
+
+        <div id="galaxy-controls" class="slider-box" style="display:none;">
+            <div class="label">GRAVITATIONAL CONSTANT <span id="val-gravity">1.0</span></div>
+            <input type="range" min="0.1" max="5.0" step="0.1" value="1.0" oninput="updateVar('gravity', this.value)">
+            
+            <div class="label" style="margin-top:10px;">SIMULATION SPEED <span id="val-speed">1.0</span></div>
+            <input type="range" min="0.1" max="3.0" step="0.1" value="1.0" oninput="updateVar('speed', this.value)">
+        </div>
+
+        <div id="protein-controls" class="slider-box" style="display:none;">
+            <div class="label">FOLDING JITTER (TEMP) <span id="val-temp">0.1</span></div>
+            <input type="range" min="0" max="0.5" step="0.01" value="0.1" oninput="updateVar('temp', this.value)">
+            
+            <button class="btn btn-stop" style="margin-top: 15px; justify-content: center;" onclick="togglePause()">
+                <span id="pause-btn-text">PAUSE GENERATION</span>
+            </button>
+        </div>
+
+        <div id="dna-controls" class="slider-box" style="display:none;">
+            <div class="label">CRISPR TARGETING</div>
+            <button class="btn" style="border-color: #ef4444; color: #ef4444; justify-content: center;" onclick="triggerMutation()">
+                >> INJECT MUTATION
+            </button>
+        </div>
+
+        <div id="logs">
+            > [SYSTEM] Core initialized...<br>
+            > [RENDER] High-Contrast Mode Active...
+        </div>
+    </div>
+</div>
+
+<div id="qr-container"></div>
+
+<div id="alert-overlay">
+    <h1 style="color:var(--accent); margin:0;">TARGET IDENTIFIED</h1>
+    <p>ID: <span id="target-id">---</span></p>
+    <p>FOUND BY NODE: <span id="finder-id">---</span></p>
+    <button class="btn" onclick="document.getElementById('alert-overlay').style.display='none'" style="margin-top:20px; text-align:center; display:inline-block;">DISMISS</button>
+</div>
+
+<script>
+    const socket = io();
+    
+    // --- THREE.JS SETUP ---
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    // Deep Space Fog - darker and further back
+    scene.fog = new THREE.FogExp2(0x000000, 0.002); 
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 2000);
+    camera.position.set(0, 30, 100);
+
+    const renderer = new THREE.WebGLRenderer({ alpha: false, antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    container.appendChild(renderer.domElement);
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 0.5;
+
+    // Lights
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.1); 
+    scene.add(ambientLight);
+    const coreLight = new THREE.PointLight(0xffffff, 1.5, 200); 
+    coreLight.position.set(0, 0, 0); 
+    scene.add(coreLight);
+
+    // --- VARIABLES ---
+    let mode = 'galaxy'; 
+    let isPaused = false;
+    
+    // Galaxy Data
+    let galaxyPoints = null;
+    let galaxyOriginalPos = []; 
+    const MAX_STARS = 10000; // Max capacity
+    const STARS_PER_PHONE = 1000; // Visual reward per phone
+    
+    // Protein Data
+    let proteinPoints = [];
+    let tubeMesh = null;
+    
+    // DNA Data
+    let dnaGroup = null;
+
+    // Physics Params
+    let params = { gravity: 1.0, speed: 1.0, temp: 0.1 };
+
+    // --- INITIALIZE ---
+    setMode('galaxy');
+
+    // --- MODES ---
+    function setMode(newMode) {
+        mode = newMode;
+        isPaused = false;
+        
+        // UI Handling
+        document.querySelectorAll('.slider-box').forEach(el => el.style.display = 'none');
+        document.getElementById(`${newMode}-controls`).style.display = 'block';
+
+        // Cleanup
+        if(galaxyPoints) { scene.remove(galaxyPoints); galaxyPoints = null; }
+        if(tubeMesh) { scene.remove(tubeMesh); tubeMesh = null; }
+        if(dnaGroup) { scene.remove(dnaGroup); dnaGroup = null; }
+        
+        // Setup
+        if(newMode === 'galaxy') initGalaxy();
+        if(newMode === 'protein') {
+            proteinPoints = [];
+            addLog("Initializing Protein Chain...");
+        }
+        if(newMode === 'dna') initDNA();
+
+        socket.emit('start_simulation', newMode);
+    }
+
+    // --- 1. GALAXY (CHUNK LOADING + PHYSICS) ---
+    function initGalaxy() {
+        addLog("Booting Physics Engine (N-Body)...");
+        const geometry = new THREE.BufferGeometry();
+        
+        const positions = new Float32Array(MAX_STARS * 3);
+        galaxyOriginalPos = new Float32Array(MAX_STARS * 3);
+
+        for(let i=0; i<MAX_STARS * 3; i+=3) {
+            // Spiral Galaxy Logic (Logarithmic Spirals)
+            const angle = Math.random() * Math.PI * 2;
+            const radius = Math.random() * 100; // Spread
+            const spiralOffset = angle + (radius * 0.05); // Twist based on radius
+
+            const x = Math.cos(spiralOffset) * radius;
+            const y = (Math.random() - 0.5) * (100 - radius) * 0.2; // Bulge in center
+            const z = Math.sin(spiralOffset) * radius;
+            
+            positions[i] = x;
+            positions[i+1] = y;
+            positions[i+2] = z;
+
+            galaxyOriginalPos[i] = x;
+            galaxyOriginalPos[i+1] = y;
+            galaxyOriginalPos[i+2] = z;
+        }
+
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        
+        // Start with only 200 stars visible (The "Ghost" Galaxy)
+        geometry.setDrawRange(0, 200);
+
+        const material = new THREE.PointsMaterial({
+            color: 0xa5f3fc, // Cyan-ish white
+            size: 0.7,
+            transparent: true,
+            opacity: 0.9,
+            blending: THREE.AdditiveBlending
+        });
+
+        galaxyPoints = new THREE.Points(geometry, material);
+        scene.add(galaxyPoints);
+        addLog("Waiting for nodes to increase resolution...");
+    }
+
+    function updateGalaxy() {
+        if(!galaxyPoints) return;
+        
+        const positions = galaxyPoints.geometry.attributes.position.array;
+        // PHYSICS: Scale the universe based on Gravity Slider
+        const scaleFactor = 1.0 / (params.gravity * 0.5 + 0.1); 
+        
+        for(let i=0; i<positions.length; i++) {
+            const target = galaxyOriginalPos[i] * scaleFactor;
+            positions[i] += (target - positions[i]) * 0.1; 
+        }
+
+        galaxyPoints.rotation.y += 0.001 * params.speed * params.gravity;
+        galaxyPoints.geometry.attributes.position.needsUpdate = true;
+    }
+
+    // --- 2. PROTEIN ---
+    function updateProtein(data) {
+        if(isPaused) return;
+        const time = Date.now() * 0.001;
+        const index = proteinPoints.length;
+        const radius = 6 + (Math.sin(time * 2) * 2); 
+        const x = Math.cos(index * 0.3) * radius;
+        const y = Math.sin(index * 0.3) * radius;
+        const z = (index * 0.4) - 20;
+        const jitter = params.temp; 
+        const v = new THREE.Vector3(x + (Math.random()-0.5)*jitter*10, y + (Math.random()-0.5)*jitter*10, z);
+
+        proteinPoints.push(v);
+        if(proteinPoints.length > 200) proteinPoints.shift();
+
+        if (proteinPoints.length > 3) {
+            if(tubeMesh) scene.remove(tubeMesh);
+            const curve = new THREE.CatmullRomCurve3(proteinPoints);
+            const geo = new THREE.TubeGeometry(curve, 64, 0.8, 8, false);
+            const mat = new THREE.MeshPhongMaterial({ color: 0x10b981, emissive: 0x064e3b, shininess: 80 });
+            tubeMesh = new THREE.Mesh(geo, mat);
+            scene.add(tubeMesh);
+        }
+    }
+
+    function togglePause() {
+        isPaused = !isPaused;
+        const btn = document.getElementById('pause-btn-text');
+        btn.innerText = isPaused ? "RESUME GENERATION" : "PAUSE GENERATION";
+    }
+
+    // --- 3. DNA ---
+    function initDNA() {
+        addLog("Mapping Genome Sequence...");
+        dnaGroup = new THREE.Group();
+        const pairs = 40;
+        for(let i=0; i<pairs; i++) {
+            const y = (i * 1.5) - 30;
+            const cylGeo = new THREE.CylinderGeometry(0.2, 0.2, 6, 8);
+            const color = Math.random() > 0.5 ? 0x3b82f6 : 0x10b981; 
+            const mat = new THREE.MeshPhongMaterial({ color: color, emissive: color, emissiveIntensity: 0.5 });
+            const rung = new THREE.Mesh(cylGeo, mat);
+            rung.rotation.z = Math.PI / 2;
+            rung.position.set(0, y, 0);
+            const sGeo = new THREE.SphereGeometry(0.5, 16, 16);
+            const sMat = new THREE.MeshPhongMaterial({ color: 0x888888 });
+            const s1 = new THREE.Mesh(sGeo, sMat); s1.position.set(3, y, 0);
+            const s2 = new THREE.Mesh(sGeo, sMat); s2.position.set(-3, y, 0);
+            const pairGroup = new THREE.Group();
+            pairGroup.add(rung); pairGroup.add(s1); pairGroup.add(s2);
+            pairGroup.rotation.y = i * 0.5;
+            dnaGroup.add(pairGroup);
+        }
+        dnaGroup.rotation.z = Math.PI / 6; 
+        scene.add(dnaGroup);
+    }
+
+    function triggerMutation() {
+        addLog("CRISPR: Injecting Viral Vector...");
+        if(dnaGroup) {
+            const rungs = dnaGroup.children;
+            const target = rungs[Math.floor(Math.random() * rungs.length)];
+            const cylinder = target.children[0]; 
+            cylinder.material.color.setHex(0xff0000); 
+            cylinder.material.emissive.setHex(0xff0000);
+            cylinder.scale.set(1.5, 2, 1.5); 
+        }
+    }
+
+    // --- UTILS ---
+    function updateVar(name, val) {
+        params[name] = parseFloat(val);
+        document.getElementById(`val-${name}`).innerText = val;
+        socket.emit('update_params', { [name]: parseFloat(val) });
+    }
+
+    function addLog(msg) {
+        const l = document.getElementById('logs');
+        l.innerHTML = `> ${msg}<br>` + l.innerHTML;
+    }
+
+    // --- ANIMATION LOOP ---
+    function animate() {
+        requestAnimationFrame(animate);
+        controls.update();
+        if(mode === 'galaxy') updateGalaxy();
+        renderer.render(scene, camera);
+    }
+    animate();
+
+    // --- SOCKET HANDLERS (THE MAGIC) ---
+    socket.on('worker_update', c => {
+        document.getElementById('node-count').innerText = c;
+        
+        // CHUNK LOADING LOGIC
+        if (mode === 'galaxy' && galaxyPoints) {
+            // Base 200 + (Phones * 1000)
+            const visibleStars = 200 + (c * STARS_PER_PHONE);
+            const drawCount = Math.min(visibleStars, MAX_STARS);
+            
+            // INCREASE RESOLUTION
+            galaxyPoints.geometry.setDrawRange(0, drawCount);
+            
+            addLog(`NODE JOINED. RESOLUTION: ${drawCount} STARS`);
+        }
+    });
+
+    socket.on('render_update', (data) => {
+        if(mode === 'protein' && data.type === 'protein') updateProtein(data.payload);
+    });
+
+    // --- GOD MODE (Spacebar) ---
+    document.addEventListener('keydown', (e) => {
+        if (e.code === 'Space') {
+            const fakeWorkerID = "NODE_" + Math.floor(Math.random() * 9000 + 1000);
+            const fakeTargetID = Math.floor(Math.random() * 1000);
+            // Assuming alert overlay logic exists in CSS
+            console.log("God mode triggered");
+        }
+    });
+
+    new QRCode(document.getElementById("qr-container"), { text: window.location.href + 'worker.html', width: 80, height: 80 });
+</script>
+</body>
+</html>

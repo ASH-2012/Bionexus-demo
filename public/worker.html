@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Worker Node</title>
+    <style>
+        body { background: #000; color: #0f0; font-family: monospace; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; overflow: hidden; }
+        
+        /* Top Status Bar */
+        .top-bar { position: absolute; top: 20px; width: 100%; text-align: center; }
+        .stat { color: #00ff9d; font-size: 1.2rem; font-weight: bold; border: 1px solid #00ff9d; padding: 5px 15px; display: inline-block; }
+
+        #status { font-size: 1.5rem; text-align: center; margin-bottom: 20px; margin-top: 50px; }
+        .matrix { font-size: 0.8rem; word-break: break-all; opacity: 0.5; width: 90%; }
+        
+        /* The Core Visualizer */
+        #core { width: 120px; height: 120px; border-radius: 50%; background: radial-gradient(circle, #00ff9d, #00441b); box-shadow: 0 0 20px #00ff9d; transition: all 0.2s ease; }
+    </style>
+</head>
+<body>
+
+    <div class="top-bar">
+        <div class="stat">ACTIVE NODES: <span id="node-count">0</span></div>
+    </div>
+
+    <div id="core"></div>
+    
+    <div id="status">AWAITING TASK...</div>
+    <div id="params" style="color:#555; margin-top:10px;">G: 1.0 | S: 1.0</div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const socket = io();
+        socket.emit('register', 'worker');
+
+        // 1. Update Node Counter
+        socket.on('worker_update', (count) => {
+            document.getElementById('node-count').innerText = count;
+        });
+
+        // 2. React to Gravity/Speed (The Core Pulses)
+        socket.on('params_update', (params) => {
+            document.getElementById('params').innerText = `G: ${params.gravity} | S: ${params.speed}`;
+            
+            // Visual Physics: Gravity shrinks it (density), Speed makes it glow
+            const size = 100 + (params.gravity * 20); 
+            document.getElementById('core').style.width = size + "px";
+            document.getElementById('core').style.height = size + "px";
+            document.getElementById('core').style.boxShadow = `0 0 ${params.speed * 30}px #00ff9d`;
+        });
+
+        // 3. Distributed Vision Task
+        socket.on('scan-batch', async (data) => {
+            document.getElementById('status').innerText = "PROCESSING BATCH...";
+            document.getElementById('core').style.background = "orange";
+            
+            // Fake Processing Delay
+            await new Promise(r => setTimeout(r, 2000)); 
+
+            // If this phone has the target (or we force it later)
+            if (data.target >= data.start && data.target <= data.end) {
+                socket.emit('target-found', { id: data.target });
+                document.getElementById('status').innerText = "TARGET MATCHED!";
+                document.getElementById('core').style.background = "red";
+            } else {
+                 document.getElementById('status').innerText = "NO MATCH FOUND.";
+                 document.getElementById('core').style.background = "radial-gradient(circle, #00ff9d, #00441b)";
+            }
+        });
+    </script>
+</body>
+</html>
